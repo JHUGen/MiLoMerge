@@ -20,8 +20,8 @@ def __load_file_local(fname, key):
     numpy.ndarray
         Returns a copy of the array that is being accessed through h5py
     """
-    f = h5py.File(fname, "r")
-    return f[key][:]
+    with h5py.File(fname, "r") as f:
+        return f[key][:]
 
 
 def __load_file_nonlocal(fname_tracker, fname_bins, key):
@@ -43,13 +43,35 @@ def __load_file_nonlocal(fname_tracker, fname_bins, key):
         Returns a copy of the array that is being accessed through h5py
         alongside a copy of the physical bins
     """
-    f = h5py.File(fname_tracker, "r")
-    bin_mapping = f[key][:]
+    with h5py.File(fname_tracker, "r") as f:
+        bin_mapping = f[key][:]
 
     physical_bins = np.load(fname_bins, allow_pickle=True)
-
     return bin_mapping, physical_bins
 
+def _bin_index(edges, x):
+    """Returns index i of the bin, such that it is placed
+    between [edges[i], edges[i+1]). Returns -1
+    for all x [edges[i], edges[i+1]].
+
+    Parameters
+    ----------
+    edges : numpy.ndarray
+        The bin edges of the histogram
+    x : float
+        The value being binned
+
+    Returns
+    -------
+    numpy.ndarray
+        Returns the bin placements, where -1 indicates being outside the range.
+    """
+    edges = np.asarray(edges, dtype=np.float64)
+    x = np.asarray(x, dtype=np.float64)
+    idx = np.searchsorted(edges, x, side="right") - 1
+    idx = np.where(x == edges[-1], len(edges) - 2, idx)
+    inside = (x >= edges[0]) & (x <= edges[-1])
+    return np.where(inside, idx, -1).astype(np.int64)
 
 def place_event_nonlocal(
     N: int, *observable: float, file_prefix: str, verbose: bool = False
@@ -116,11 +138,12 @@ def place_event_nonlocal(
         n_observables = physical_bins.shape[0]
         n_physical_bins = physical_bins.shape[1]
 
-        nonzero_rolled = np.zeros(n_observables, dtype=np.uint64)
-        for i in np.arange(n_observables):
-            nonzero_rolled[i] = np.searchsorted(physical_bins[i], observable[i]) - 1
+        nonzero_rolled = np.array(
+            [_bin_index(physical_bins[i], observable[i]) for i in range(n_observables)],
+            dtype=np.int64,
+        )
 
-        if np.any(nonzero_rolled < 0) or np.any(nonzero_rolled > n_physical_bins - 1):
+        if np.any(nonzero_rolled < 0):
             raise ValueError(f"observables are outside of the provided phase space!")
 
         if verbose:
@@ -148,10 +171,10 @@ def place_event_nonlocal(
         n_observables = len(observable)
         n_physical_bins = np.array(subarray_lengths)  # this is now per dimension
 
-        nonzero_rolled = np.zeros(n_observables, dtype=np.uint64)
+        nonzero_rolled = np.zeros(n_observables, dtype=np.int64)
         for i in np.arange(n_observables):
-            nonzero_rolled[i] = np.searchsorted(physical_bins[i], observable[i]) - 1
-            if nonzero_rolled[i] < 0 or nonzero_rolled[i] >= n_physical_bins[i]:
+            nonzero_rolled[i] = _bin_index(physical_bins[i], observable[i])
+            if nonzero_rolled[i] < 0:
                 raise ValueError(
                     f"Observable of index {i} is outside of the provided phase space!"
                 )
@@ -184,7 +207,9 @@ def place_event_nonlocal(
         if len(observable) > 1:
             raise ValueError
 
-        unrolled_index = np.searchsorted(physical_bins, observable) - 1
+        unrolled_index = int(_bin_index(physical_bins, observable[0]))
+        if unrolled_index < 0:
+            raise ValueError(f"{observable} is outside of the provided phase space!")
 
     unrolled_index = int(unrolled_index)
     try:
@@ -272,15 +297,10 @@ def place_array_nonlocal(
         n_physical_bins = physical_bins.shape[1]
 
         n_datapoints, n_observables = observables_stacked.shape
-        nonzero_rolled = np.zeros((n_datapoints, n_observables), dtype=np.uint64)
+        nonzero_rolled = np.zeros((n_datapoints, n_observables), dtype=np.int64)
         for i in range(n_observables):
-            left_edge_mask = observables_stacked[:, i] == physical_bins[i][0]
-            nonzero_rolled[:, i][~left_edge_mask] = (
-                np.searchsorted(
-                    physical_bins[i], observables_stacked[:, i][~left_edge_mask]
-                )
-                - 1
-            )
+            nonzero_rolled[:, i] = _bin_index(physical_bins[i], observables_stacked[:, i])
+
         if verbose:
             print("Original indices")
             print(nonzero_rolled)
@@ -300,21 +320,20 @@ def place_array_nonlocal(
             )
         n_physical_bins = subarray_lengths
         n_datapoints, n_observables = observables_stacked.shape
-        nonzero_rolled = np.zeros((n_datapoints, n_observables), dtype=np.uint64)
+        nonzero_rolled = np.zeros((n_datapoints, n_observables), dtype=np.int64)
         for i in range(n_observables):
-            nonzero_rolled[:, i] = (
-                np.searchsorted(physical_bins[i], observables_stacked[:, i]) - 1
-            )
+            nonzero_rolled[:, i] = _bin_index(physical_bins[i], observables_stacked[:, i])
+
         if verbose:
             print("Original indices")
             print(nonzero_rolled)
 
-        unrolled_index = np.zeros(n_datapoints, dtype=np.uint64)
+        unrolled_index = np.zeros(n_datapoints, dtype=np.int64)
         multiplier = 1
         for i in reversed(range(len(n_physical_bins))):
             unrolled_index += nonzero_rolled[:, i] * multiplier
             if i > 0:
-                multiplier *= subarray_lengths[i] - 1
+                multiplier *= int(subarray_lengths[i] - 1)
 
     else:
         if observables_stacked.ndim != physical_bins.ndim:
@@ -322,14 +341,18 @@ def place_array_nonlocal(
                 f"Number of observables {observables_stacked.ndim} != Number of bin dimensions {physical_bins.ndim}"
             )
         n_physical_bins = len(physical_bins)
-        nonzero_rolled = np.searchsorted(physical_bins, observables_stacked) - 1
+        nonzero_rolled = _bin_index(physical_bins, observables_stacked)
         unrolled_index = nonzero_rolled
 
-    failed_events = unrolled_index > len(bin_mapping)
+    failed_events = nonzero_rolled < 0
+    if failed_events.ndim > 1:
+        failed_events = failed_events.any(axis=1)
     if np.any(failed_events):
         print("The following events have indices that are too large:")
         for i, j in zip(nonzero_rolled[failed_events], unrolled_index[failed_events]):
             print(f"{i} = {j}")
+        print("They correspond to these events are outside of the original binning:")
+        print(observables_stacked[failed_events])
         raise KeyError(
             "Please check your phasespace to ensure it is within your original binning!"
         )
@@ -385,11 +408,14 @@ def place_local(
         print(f"Using file {os.path.abspath(fname_tracker)}")
         print(np.array(bin_mapping))
 
-    placements = np.searchsorted(bin_mapping, observable_array) - 1
+    placements = _bin_index(bin_mapping, observable_array)
+    out_of_bounds = placements < 0
 
-    if np.any((placements < 0) | (placements >= len(bin_mapping))):
+    if np.any(out_of_bounds):
         warnings.warn(
-            "Some items placed out of bounds! Please check your phasespace to ensure it is within your original binning!"
+            f"{out_of_bounds.sum()} items are outside the stored bin edges and were not counted! "
+            "Please check your phasespace to ensure it is within your original binning!"
         )
+        placements = placements[~out_of_bounds]
 
     return np.bincount(placements, minlength=N), bin_mapping

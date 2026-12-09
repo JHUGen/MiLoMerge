@@ -17,7 +17,6 @@ from .lookup import FACTORIALS
     "float64(int64, Array(float64, 2, 'F'), Array(float64, 2, 'C'), int64, int64, int64)",
     cache=True,
     parallel=False,
-    fastmath=True,
 )
 def mlm_generalized_p(
     n: int,
@@ -589,10 +588,7 @@ class MergerLocal(Merger):
                 things_to_recalculate = (0, 1)
                 i1, i2 = i2, i1
             elif i1 == self.n_items - 2:
-                if self.n_items <= 4:
-                    things_to_recalculate = (i1 - 1, i1 - 2)
-                else:
-                    things_to_recalculate = (i1 - 2, i1 - 3)
+                things_to_recalculate = (i1 - 1, )
             else:
                 things_to_recalculate = (i1 - 1, i1)
 
@@ -608,6 +604,9 @@ class MergerLocal(Merger):
             if self.n_items in self.map_at:
                 self.tracker[str(self.n_items)][:] = self.bin_edges
             pbar.update(1)
+
+        if self.tracker is not None:
+            self.tracker.close()
 
         if return_counts:
             return self.bin_edges, self.counts
@@ -711,8 +710,9 @@ class MergerNonlocal(Merger):
             tracker_name = f"{file_path}{file_name}_tracker.hdf5"
             bins_name = f"{file_path}{file_name}_physical_bins.npy"
 
-            if os.path.exists(tracker_name):
-                os.system(f"rm {tracker_name} {bins_name}")
+            for stale_file in (tracker_name, bins_name):
+                if os.path.exists(stale_file):
+                    os.remove(stale_file)
 
             self.tracker = h5py.File(
                 tracker_name,
@@ -735,7 +735,7 @@ class MergerNonlocal(Merger):
                 )
 
                 np.save(
-                    bins_name, self.physical_bins, fix_imports=False, allow_pickle=True
+                    bins_name, self.physical_bins, allow_pickle=True
                 )
         else:
             self.tracker = None
