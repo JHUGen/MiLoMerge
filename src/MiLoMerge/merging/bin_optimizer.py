@@ -17,7 +17,6 @@ from .lookup import FACTORIALS
     "float64(int64, Array(float64, 2, 'F'), Array(float64, 2, 'C'), int64, int64, int64)",
     cache=True,
     parallel=False,
-    fastmath=True,
 )
 def mlm_generalized_p(
     n: int,
@@ -589,10 +588,7 @@ class MergerLocal(Merger):
                 things_to_recalculate = (0, 1)
                 i1, i2 = i2, i1
             elif i1 == self.n_items - 2:
-                if self.n_items <= 4:
-                    things_to_recalculate = (i1 - 1, i1 - 2)
-                else:
-                    things_to_recalculate = (i1 - 2, i1 - 3)
+                things_to_recalculate = (i1 - 1, )
             else:
                 things_to_recalculate = (i1 - 1, i1)
 
