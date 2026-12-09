@@ -4,7 +4,7 @@ from collections.abc import Iterable
 
 
 @nb.njit("(Array(float64, 1, 'A'), Array(float64, 1, 'A'))", fastmath=True, cache=True)
-def ROC_curve(sample1: Iterable[float], sample2: Iterable[float]):
+def _ROC_curve(sample1: Iterable[float], sample2: Iterable[float]):
     """A function to calculate the classical ROC curve given 2 distributions
 
     Parameters
@@ -30,11 +30,11 @@ def ROC_curve(sample1: Iterable[float], sample2: Iterable[float]):
     TPR = PAC / (sample1.sum())  # vectorized calculation
     FPR = NAC / (sample2.sum())
 
-    return TPR, FPR, np.trapz(FPR, TPR)
+    return TPR, FPR, np.trapezoid(FPR, TPR)
 
 
 @nb.njit("(Array(float64, 1, 'A'), Array(float64, 1, 'A'))", fastmath=True, cache=True)
-def LOC_curve(sample1: Iterable[float], sample2: Iterable[float]):
+def _LOC_curve(sample1: Iterable[float], sample2: Iterable[float]):
     """A function to calculate the LOC curve described in (ARXIV LINK)
     given 2 distributions.
 
@@ -78,3 +78,13 @@ def LOC_curve(sample1: Iterable[float], sample2: Iterable[float]):
     ).sum()  # vectorized distance formula
 
     return TPR, FPR, length
+
+
+def ROC_curve(sample1, sample2):
+    return _ROC_curve(np.asarray(sample1, dtype=np.float64), np.asarray(sample2, dtype=np.float64))
+
+def LOC_curve(sample1, sample2):
+    return _LOC_curve(np.asarray(sample1, dtype=np.float64), np.asarray(sample2, dtype=np.float64))
+
+ROC_curve.__doc__ = _ROC_curve.py_func.__doc__
+LOC_curve.__doc__ = _LOC_curve.py_func.__doc__
